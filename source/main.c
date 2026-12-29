@@ -108,6 +108,7 @@ enum {
     UI_CAMPAIGN_CONFIRM_YES,
     UI_CAMPAIGN_CONFIRM_NO,
     UI_CAMPAIGN_REPORT_CLOSE,
+    UI_CAMPAIGN_NEWS_PAGE,
     UI_CAMPAIGN_SAVE_CONTINUE,
     UI_CAMPAIGN_SAVE_NEW,
     UI_CAMPAIGN_SAVE_CANCEL,
@@ -291,6 +292,7 @@ static int g_campaign_report_eliminated_count = 0;
 static int g_campaign_report_killed_3312[NEIGHBOR_COUNT];
 static int g_campaign_report_killed_3312_count = 0;
 static int g_campaign_report_page = -1;
+static int g_campaign_news_page = 0;     /* periodico en dos paginas */
 static float g_campaign_report_scroll = 0.0f;
 static bool g_campaign_report_scrolling = false;
 static int g_campaign_report_last_y = 0;
@@ -1739,8 +1741,11 @@ static Rect campaign_award_continue_rect(void) {
 static Rect campaign_report_button_rect(int index) {
     const int column = index >= 3 ? 1 : 0;
     const int row = index % 3;
-    return rect_make(column ? 164.0f : 12.0f, 20.0f + row * 43.0f,
-                     144.0f, 32.0f);
+    return rect_make(column ? 164.0f : 12.0f, 134.0f + row * 34.0f,
+                     144.0f, 31.0f);
+}
+static Rect campaign_news_page_rect(void) {
+    return rect_make(222.0f, 6.0f, 88.0f, 24.0f);
 }
 static Rect campaign_report_close_rect(void) {
     return rect_make(260.0f, 6.0f, 34.0f, 20.0f);
@@ -2200,6 +2205,7 @@ static void campaign_new_day(void) {
     g_campaign_report_eliminated_count = 0;
     g_campaign_report_killed_3312_count = 0;
     g_campaign_report_page = -1;
+    g_campaign_news_page = 0;
     g_campaign_report_scroll = 0.0f;
     g_campaign_report_scrolling = false;
     g_campaign_confirm_action = CAMP_CONFIRM_NONE;
@@ -2530,6 +2536,7 @@ static bool campaign_resume_saved(void) {
     g_campaign_report_eliminated_count = 0;
     g_campaign_report_killed_3312_count = 0;
     g_campaign_report_page = -1;
+    g_campaign_news_page = 0;
     g_campaign_report_scroll = 0.0f;
     g_campaign_confirm_action = CAMP_CONFIRM_NONE;
     campaign_checkpoint_apply(&checkpoint);
@@ -3433,7 +3440,11 @@ static bool campaign_end_screen_update(const Input *in) {
         return true;
     }
 
-    if (ui_tap(in, UI_CAMPAIGN_REPORT_ALLOW,
+    if (ui_tap(in, UI_CAMPAIGN_NEWS_PAGE, campaign_news_page_rect()) ||
+        (in->kDown & (KEY_L | KEY_R))) {
+        g_campaign_news_page ^= 1;
+        audio_sfx("sfx_paper");
+    } else if (ui_tap(in, UI_CAMPAIGN_REPORT_ALLOW,
                campaign_report_button_rect(0))) {
         g_campaign_report_page = 0;
     } else if (ui_tap(in, UI_CAMPAIGN_REPORT_DENY,
@@ -6237,26 +6248,6 @@ static CampaignNews campaign_newspaper_for_day(void) {
     return daily[day - 1];
 }
 
-static void campaign_draw_end_newspaper_label(const char *text,
-        float left, float top, float width, float height,
-        float font_size, float source_line_gap) {
-    if (!text || !text[0]) return;
-    Font *font = font_get("funny");
-    if (!font) return;
-    const float newspaper_scale = 0.52f;
-    const float scale = font_size * newspaper_scale * COVER_SCALE / 16.0f;
-    const float line_gap = source_line_gap * newspaper_scale * COVER_SCALE;
-    const float screen_x = top_sx(1369.0f + left * newspaper_scale);
-    const float screen_y = top_sy(366.0f + top * newspaper_scale);
-    const float screen_w = top_sw(width * newspaper_scale);
-    const float screen_h = top_sh(height * newspaper_scale);
-    float used_h = text_wrap_height(font, text, screen_w, line_gap, scale);
-    if (used_h < screen_h) used_h = (screen_h - used_h) * 0.5f;
-    else used_h = 0.0f;
-    text_draw_wrap(font, text, screen_x, screen_y + used_h, screen_w,
-                   line_gap, COL_TEXT, 1, scale);
-}
-
 /* Escala maxima que hace caber la tinta real de una etiqueta dentro de un
  * relleno. El contorno solo limita en horizontal (en vertical puede invadir
  * el borde, como en el Text_Button original). */
@@ -6393,134 +6384,106 @@ static void campaign_draw_flat_button(float x, float y, float w, float h,
                    0.0f, C2D_Color32(255, 255, 255, 255), 1, font_scale);
 }
 
-static void campaign_draw_end_screen_top(void) {
-    draw_tex(tex_get("c_end_table"),
-        top_sx(961.0f) - top_sw(1976.0f) * 0.5f,
-        top_sy(418.0f) - top_sh(1392.0f) * 0.5f,
-        top_sw(1976.0f), top_sh(1392.0f));
+/* Texto del periodico: baja de tamano solo si no cabe, nunca de ~10 px. */
+static void campaign_news_text(const char *font_name, const char *text,
+        float x, float y, float w, float h, float scale, int align) {
+    Font *font = font_get(font_name);
+    if (!font || !text || !text[0]) return;
+    const float min_scale = scale * 0.83f;
+    while (scale > min_scale &&
+           text_wrap_height(font, text, w, 0.0f, scale) > h)
+        scale -= 0.03f;
+    text_draw_wrap(font, text, x, y, w, 0.0f, COL_TEXT, align, scale);
+}
 
-    CampaignNews news = campaign_newspaper_for_day();
-    draw_tex(tex_get("c_end_newspaper"),
-        top_sx(1369.0f) - top_sw(1811.0f * 0.52f) * 0.5f,
-        top_sy(366.0f) - top_sh(1355.0f * 0.52f) * 0.5f,
-        top_sw(1811.0f * 0.52f), top_sh(1355.0f * 0.52f));
-    campaign_draw_end_newspaper_label(tr(news.date), -838.4616f, -342.3077f,
-                                      800.0f, 100.0f, 40.0f, 0.0f);
-    campaign_draw_end_newspaper_label(tr("Missing_People_Text"), 50.0f,
-        -630.7693f, 800.0f, 100.0f, 45.0f, 0.0f);
-    char missing_text[320];
+/* End_Screen.tscn en 400x240: el periodico a pantalla completa y repartido
+ * en dos paginas; la hoja de datos pasa a la pantalla inferior. */
+static void campaign_draw_end_screen_top(void) {
+    const CampaignNews news = campaign_newspaper_for_day();
+    const u32 paper = C2D_Color32(226, 224, 216, 255);
+    const u32 rule = C2D_Color32(40, 34, 34, 255);
+    draw_rect(0.0f, 0.0f, (float)TOP_W, (float)TOP_H, paper);
+
+    if (g_campaign_result == 4 ||
+        (g_campaign_result == 2 && g_campaign_was_killed)) {
+        draw_tex_a(tex_get("c_end_blood"), 250.0f, 140.0f, 200.0f, 150.0f, 0.45f);
+        draw_tex_a(tex_get("c_end_blood"), -60.0f, -40.0f, 160.0f, 120.0f, 0.45f);
+    }
+
+    Font *title = font_get("title");
+    if (title)
+        text_draw_center(title, "THE CHISMOSO", TOP_W * 0.5f, 1.0f, rule, 1.0f);
+    draw_rect(8.0f, 30.0f, 384.0f, 2.0f, rule);
+    campaign_news_text("small", tr(news.date), 8.0f, 33.0f, 300.0f, 16.0f,
+                       1.0f, 0);
+    char page[16];
+    snprintf(page, sizeof(page), "%d/2", g_campaign_news_page + 1);
+    campaign_news_text("small", page, 362.0f, 33.0f, 30.0f, 16.0f, 1.0f, 0);
+    draw_rect(8.0f, 49.0f, 384.0f, 1.0f, rule);
+
+    if (g_campaign_news_page == 0) {
+        draw_tex(tex_get(news.photo), 8.0f, 54.0f, 60.0f, 76.0f);
+        campaign_news_text("body", tr(news.title), 78.0f, 60.0f, 314.0f,
+                           72.0f, 1.0f, 1);
+        campaign_news_text("small",
+            g_campaign_day == 5 ? news.body : tr(news.body),
+            8.0f, 136.0f, 384.0f, 102.0f, 1.0f, 1);
+        return;
+    }
+
+    char photo[48] = "c_photo_no_frame";
+    if (g_campaign_missing_count > 0)
+        campaign_photo_name(g_campaign_missing[0], photo, sizeof(photo));
+    campaign_news_text("small", tr("Missing_People_Text"), 6.0f, 54.0f,
+                       120.0f, 30.0f, 1.0f, 1);
+    draw_tex(tex_get(photo), 36.0f, 86.0f, 60.0f, 76.0f);
+    char missing[320] = "";
     if (g_campaign_missing_count == 0) {
-        snprintf(missing_text, sizeof(missing_text), "%s",
-                 tr("Nobody_Is_Missing"));
+        snprintf(missing, sizeof(missing), "%s", tr("Nobody_Is_Missing"));
     } else {
         size_t used = 0;
-        missing_text[0] = '\0';
         for (int i = 0; i < g_campaign_missing_count &&
-             used + 1 < sizeof(missing_text); i++) {
+             used + 1 < sizeof(missing); i++) {
             const NeighborRec *resident = &g_neighbors[g_campaign_missing[i]];
-            int wrote = snprintf(missing_text + used,
-                sizeof(missing_text) - used, "%s %s\n",
-                resident->name, resident->last_name);
+            const int wrote = snprintf(missing + used, sizeof(missing) - used,
+                "%s %s\n", resident->name, resident->last_name);
             if (wrote < 0) break;
             used += (size_t)wrote;
         }
     }
-    campaign_draw_end_newspaper_label(missing_text, 394.23074f,
-        -532.6923f, 450.0f, 425.0f, 40.0f, 10.0f);
+    campaign_news_text("small", missing, 6.0f, 166.0f, 120.0f, 72.0f, 0.9f, 1);
+    draw_rect(132.0f, 54.0f, 1.0f, 180.0f, rule);
+    campaign_news_text("small", tr(news.event), 140.0f, 56.0f, 252.0f,
+                       180.0f, 1.0f, 1);
+}
 
-    char missing_photo[48] = "c_photo_no_frame";
-    if (g_campaign_missing_count > 0)
-        campaign_photo_name(g_campaign_missing[0], missing_photo,
-                            sizeof(missing_photo));
-    const float mp_x = top_sx(1369.0f + 63.461536f * 0.52f);
-    const float mp_y = top_sy(366.0f - 532.6923f * 0.52f);
-    draw_tex(tex_get(missing_photo), mp_x, mp_y,
-             top_sw(173.0f * 1.8f * 0.52f),
-             top_sh(219.0f * 1.8f * 0.52f));
-
-    const float pn_x = top_sx(1369.0f - 838.4615f * 0.52f);
-    const float pn_y = top_sy(366.0f - 163.46155f * 0.52f);
-    draw_tex(tex_get(news.photo), pn_x, pn_y,
-             top_sw(173.0f * 1.4f * 0.52f),
-             top_sh(219.0f * 1.4f * 0.52f));
-    campaign_draw_end_newspaper_label(tr(news.title), -557.6923f,
-        -151.92308f, 500.0f, 280.0f, 45.0f, 10.0f);
-    campaign_draw_end_newspaper_label(g_campaign_day == 5
-        ? news.body : tr(news.body), -838.46155f, 188.46153f,
-        800.0f, 450.0f, 40.0f, 10.0f);
-    campaign_draw_end_newspaper_label(tr(news.event), 73.07693f, -49.999992f,
-        750.0f, 650.0f, 40.0f, 10.0f);
-
-    /* Menu holder, statistics sheet, and D.D.D. note use the original sprites. */
-    draw_tex(tex_get("c_end_holder"),
-        top_sx(1623.36f) - top_sw(938.0f * 0.5f) * 0.5f,
-        top_sy(897.8f) - top_sh(706.0f * 0.5f) * 0.5f,
-        top_sw(938.0f * 0.5f), top_sh(706.0f * 0.5f));
-    draw_tex(tex_get("c_doc_list_page"),
-        top_sx(463.0f) - top_sw(849.0f * 0.92f) * 0.5f,
-        top_sy(543.0f) - top_sh(1140.0f * 0.92f) * 0.5f,
-        top_sw(849.0f * 0.92f), top_sh(1140.0f * 0.92f));
-    draw_tex(tex_get("c_end_paper_logo"),
-        top_sx(1128.0f) - top_sw(564.0f * 0.9f) * 0.5f,
-        top_sy(906.0f) - top_sh(232.0f * 0.9f) * 0.5f,
-        top_sw(564.0f * 0.9f), top_sh(232.0f * 0.9f));
-    draw_tex(tex_get("c_doc_ddd_logo"),
-        top_sx(1128.0f - 7.777779f * 0.9f) - top_sw(520.0f * 0.675f) * 0.5f,
-        top_sy(906.0f) - top_sh(241.0f * 0.675f) * 0.5f,
-        top_sw(520.0f * 0.675f), top_sh(241.0f * 0.675f));
-
-    Font *slasher = font_get("title");
-    Font *funny = font_get("funny");
-    const float sheet_scale = 0.92f * COVER_SCALE;
-    const float title_scale = fmaxf(40.0f * sheet_scale / 16.0f, 0.62f);
-    /* Paper_Data/Title: offset_left=-338.04346, ancho=700 en unidades de
-     * Paper_Data (escala 0.92), horizontal_alignment=1. El centro horizontal
-     * del rectangulo es 463 + (-338.04346 + 350)*0.92 = 474.0, no el borde
-     * derecho del rectangulo. */
-    const float title_center_x = top_sx(463.0f + (-338.04346f + 350.0f) * 0.92f);
-    const float title_center_y = top_sy(543.0f - 498.04346f * 0.92f);
-    const float title_y = title_center_y -
-        (funny ? funny->line_h * title_scale * 0.5f : 0.0f);
-    text_draw_center(funny, L("Datos de la Campaña", "Campaign Data"),
-                     title_center_x, title_y, COL_TEXT, title_scale);
-
+/* Hoja "Datos de la Campaña" en la pantalla inferior. */
+static void campaign_draw_end_stats(void) {
+    Font *font = font_get("small");
+    if (!font) return;
+    draw_rect(0.0f, 0.0f, (float)BOT_W, 130.0f, C2D_Color32(206, 222, 224, 255));
+    text_draw(font_get("body"), L("Datos de la Campaña", "Campaign Data"),
+              12.0f, 7.0f, COL_TEXT, 1.0f);
+    const Rect r = campaign_news_page_rect();
+    char label[40];
+    snprintf(label, sizeof(label), "%s %d/2", L("Diario L/R", "News L/R"),
+             g_campaign_news_page + 1);
+    campaign_draw_flat_button(r.x, r.y, r.w, r.h, label, 0.62f, 1.5f, 2.0f,
+                              1.0f, 1.0f);
     static const char *const stat_keys[6] = {
         "Days_Completed_Text", "Neighbors_Alive_Text", "Doppels_Captured_Text",
         "Doppels_That_Got_In_Text", "Entries_Denied_Text", "Neighbors_Killed_Text"
     };
-    int values[6] = { g_campaign_days_completed, campaign_alive_count(),
+    const int values[6] = { g_campaign_days_completed, campaign_alive_count(),
         g_campaign_doppels_captured, g_campaign_doppels_entered,
         g_campaign_entries_denied, g_campaign_neighbors_killed };
-    const float rows_x = 463.0f - 289.1304f * 0.92f;
-    const float rows_y = 543.0f - 414.13043f * 0.92f;
-    const float row_step = 75.0f * 0.92f;
-    const float row_font_scale = fmaxf(32.0f * sheet_scale / 26.0f, 9.0f / 26.0f);
     for (int i = 0; i < 6; i++) {
-        const float y = top_sy(rows_y + i * row_step);
-        text_draw(slasher, tr(stat_keys[i]), top_sx(rows_x), y,
-                  COL_TEXT, row_font_scale);
+        const float y = 33.0f + (float)i * 16.0f;
+        text_draw(font, tr(stat_keys[i]), 12.0f, y, COL_TEXT, 1.0f);
         char value[16];
         snprintf(value, sizeof(value), "%d", values[i]);
-        text_draw(slasher, value, top_sx(rows_x + 530.0f * 0.92f), y,
-                  COL_TEXT, row_font_scale);
+        text_draw_right(font, value, 306.0f, y, COL_TEXT, 1.0f);
     }
-
-    if (g_campaign_result == 4 ||
-        (g_campaign_result == 2 && g_campaign_was_killed)) {
-        static const float blood_x[4] = { 502.0f, 832.0f, 2019.0f, -140.0f };
-        static const float blood_y[4] = { 1016.0f, -26.0f, 559.0f, 308.0f };
-        for (int i = 0; i < 4; i++) {
-            draw_tex_a(tex_get("c_end_blood"), top_sx(blood_x[i] - 662.0f),
-                top_sy(blood_y[i] - 498.0f), top_sw(1324.0f),
-                top_sh(996.0f), 0.604f);
-        }
-    }
-
-    /* Adaptación 3DS: los seis botones de opciones (Game_Buttons y
-     * Resume_Buttons de End_Screen.tscn) se omiten en la pantalla superior
-     * porque sus equivalentes funcionales ya están en la pantalla táctil
-     * (campaign_draw_end_screen_bottom). Así la tabla de datos y el
-     * periódico conservan su espacio original sin duplicar controles. */
 }
 
 static void campaign_draw_office_phone(void) {
@@ -7483,25 +7446,26 @@ static void campaign_draw_end_screen_bottom(void) {
         return;
     }
 
+    campaign_draw_end_stats();
     campaign_draw_flat_button(campaign_report_button_rect(0).x,
-        campaign_report_button_rect(0).y, 144.0f, 32.0f,
+        campaign_report_button_rect(0).y, 144.0f, 31.0f,
         tr("Get_In_Button_Text"), 0.70f, 1.8f, 2.0f, 1.1f, 3.3f);
     campaign_draw_flat_button(campaign_report_button_rect(1).x,
-        campaign_report_button_rect(1).y, 144.0f, 32.0f,
+        campaign_report_button_rect(1).y, 144.0f, 31.0f,
         tr("Deny_Button_Text"), 0.70f, 1.8f, 2.0f, 1.1f, 3.3f);
     campaign_draw_flat_button(campaign_report_button_rect(2).x,
-        campaign_report_button_rect(2).y, 144.0f, 32.0f,
+        campaign_report_button_rect(2).y, 144.0f, 31.0f,
         tr("Elimated_Button_Text"), 0.70f, 1.8f, 2.0f, 1.1f, 3.3f);
     if (g_campaign_result == 2 && !g_campaign_was_killed)
         campaign_draw_flat_button(campaign_report_button_rect(3).x,
-            campaign_report_button_rect(3).y, 144.0f, 32.0f,
+            campaign_report_button_rect(3).y, 144.0f, 31.0f,
             tr("Continue_Button_Text"), 0.70f, 1.8f, 2.0f, 1.1f, 3.3f);
     if (g_campaign_result == 2 || g_campaign_result == 4)
         campaign_draw_flat_button(campaign_report_button_rect(4).x,
-            campaign_report_button_rect(4).y, 144.0f, 32.0f,
+            campaign_report_button_rect(4).y, 144.0f, 31.0f,
             tr("Repeat_Button_Text"), 0.70f, 1.8f, 2.0f, 1.1f, 3.3f);
     campaign_draw_flat_button(campaign_report_button_rect(5).x,
-        campaign_report_button_rect(5).y, 144.0f, 32.0f,
+        campaign_report_button_rect(5).y, 144.0f, 31.0f,
         tr("Menu_Button_Text"), 0.70f, 1.8f, 2.0f, 1.1f, 3.3f);
 }
 
