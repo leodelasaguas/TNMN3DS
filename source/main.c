@@ -8411,13 +8411,29 @@ static void draw_bottom(void) {
     }
 }
 
+/* Si el arranque se detiene en una consola real, la ultima linea dice donde. */
+static void boot_log(const char *step) {
+    static bool first = true;
+    if (first) {
+        mkdir("sdmc:/3ds", 0777);
+        mkdir(SAVE_DIR, 0777);
+    }
+    FILE *f = fopen(SAVE_DIR "/boot.log", first ? "w" : "a");
+    first = false;
+    if (!f) return;
+    fprintf(f, "%s\n", step);
+    fclose(f);
+}
+
 int main(int argc, char **argv) {
     (void)argc;
     (void)argv;
     srand((unsigned int)osGetTime());
 
     /* --- Datos del juego (romfs) antes de inicializar el motor grafico --- */
+    boot_log("inicio");
     romfsInit();
+    boot_log("romfs");
     if (data_load() != 0) {
         /* Sin datos reales no hay juego que mostrar: mensaje por consola */
         gfxInitDefault();
@@ -8437,6 +8453,7 @@ int main(int argc, char **argv) {
     }
 
     /* --- Servicios graficos de la consola --- */
+    boot_log("datos");
     gfxInitDefault();
     C3D_Init(C3D_DEFAULT_CMDBUF_SIZE);
     C2D_Init(C2D_DEFAULT_MAX_OBJECTS);
@@ -8445,18 +8462,23 @@ int main(int argc, char **argv) {
     C3D_RenderTarget *top = C2D_CreateScreenTarget(GFX_TOP, GFX_LEFT);
     C3D_RenderTarget *bot = C2D_CreateScreenTarget(GFX_BOTTOM, GFX_LEFT);
 
+    boot_log("video");
     gfx_init();
+    boot_log("texturas");
 
     settings_load();
     tutorial_profile_read();
     lang_set(g_lang);
+    boot_log("ajustes");
     audio_init();
+    boot_log("audio");
     audio_set_music_vol(g_music);
     audio_set_sfx_vol(g_sfx);
 
     memset(&app, 0, sizeof(app));
     app.screen = SCR_TITLE;
     title_enter();
+    boot_log("titulo");
     debug_mem_init();
 
     /* --- Bucle principal --- */
