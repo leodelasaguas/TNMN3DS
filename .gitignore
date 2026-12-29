@@ -1,0 +1,13 @@
+# Recursos del juego y compilados
+/extract/
+/work/
+/build/
+/tools/bin/
+/romfs/*
+!/romfs/.gitkeep
+/icon.png
+*.3dsx
+*.smdh
+*.elf
+*.cia
+__pycache__/
