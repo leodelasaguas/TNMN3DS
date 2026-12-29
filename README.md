@@ -24,8 +24,10 @@
 | Parte | Estado |
 |---|---|
 | Tutorial | ✅ Completo |
-| Modo Campaña | 🟡 Casi terminado: faltan detalles por pulir |
-| Arcade, Pesadilla, Personalizado, Cartas y Registro | ⏳ Todavía no están |
+| Modo Campaña | ✅ Completo: se juega de principio a fin, con sus finales |
+| Registro | 🟡 Álbum de carteles de «Se busca»; estadísticas y logros todavía no |
+| Modo Pesadilla | 🔜 Próximamente |
+| Arcade, Personalizado y Cartas | ⬜ Todavía no están |
 | Idiomas | Español e inglés |
 
 La Campaña se desbloquea al completar el Tutorial, como en el original.
@@ -63,7 +65,9 @@ y en FBI elige *SD* → `cias` → *Install CIA*.
 **Sonido:** si no se oye nada, vuelca el firmware de audio una vez: `L + Abajo + Select`
 (menú Rosalina) → *Miscellaneous options* → *Dump DSP firmware*.
 
-Las partidas se guardan en `SD:/3ds/tnmn3ds/`.
+Las partidas y el certificado final (`certificado.bmp`) se guardan en `SD:/3ds/tnmn3ds/`.
+Desinstalar el juego no borra esa carpeta: si no quieres dejar restos, usa antes
+*Ajustes* → **Borrar datos**.
 
 ## Controles
 
@@ -101,6 +105,6 @@ Para compilarlo, mira [tools/README.md](tools/README.md).
 author's permission. The original game is by **Nachosama Games** —
 [buy it on Steam](https://store.steampowered.com/app/3431040/).
 
-- **Status:** Tutorial complete; Campaign almost finished, a few details left to polish; other modes are not in yet.
+- **Status:** Tutorial and Campaign complete; the records screen has the wanted poster album; Nightmare mode is coming soon; Arcade, Custom and Card modes are not in yet.
 - **Install:** on a 3DS with Luma3DS, scan the QR above with FBI, or install `TNMN3DS.cia` from [Releases](https://github.com/leodelasaguas/TNMN3DS/releases/latest).
 - **Languages:** English and Spanish (change it in Settings).

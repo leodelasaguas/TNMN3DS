@@ -32,6 +32,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gdre  # noqa: E402
+import export_motion
 
 ROOT = gdre.ROOT
 GDRE = gdre.GDRE
@@ -1917,28 +1918,28 @@ def export_body_layers(nb: dict, out_dir: Path, tex_out: dict,
 
 
 def export_head_layers(nb: dict, out_dir: Path, tex_out: dict,
-                       variant, suffix: str) -> None:
+                       variant, suffix: str, moving: set = frozenset()) -> None:
     """Exporta cabeza trasera, intermedia (si existe) y delantera."""
     name = nb["name"].lower()
     if nb.get("head_behind_keys"):
         behind = write_static_portrait(
-            nb, out_dir, variant, suffix, layer_keys=nb["head_behind_keys"],
+            nb, out_dir, variant, suffix, layer_keys=nb["head_behind_keys"], exclude_layer_keys=moving,
             output_part="head_behind")
         tex_out[f"nb_actor_{name}{suffix}_head_behind"] = (
             "@work/" + behind.relative_to(ROOT / "work").as_posix())
     back = write_static_portrait(
-        nb, out_dir, variant, suffix, layer_keys=nb["head_back_keys"],
+        nb, out_dir, variant, suffix, layer_keys=nb["head_back_keys"], exclude_layer_keys=moving,
         output_part="head")
     tex_out[f"nb_actor_{name}{suffix}_head"] = (
         "@work/" + back.relative_to(ROOT / "work").as_posix())
     front = write_static_portrait(
-        nb, out_dir, variant, suffix, layer_keys=nb["mouth_front_keys"],
+        nb, out_dir, variant, suffix, layer_keys=nb["mouth_front_keys"], exclude_layer_keys=moving,
         output_part="head_front")
     tex_out[f"nb_actor_{name}{suffix}_head_front"] = (
         "@work/" + front.relative_to(ROOT / "work").as_posix())
     if nb.get("head_mid_keys"):
         mid = write_static_portrait(
-            nb, out_dir, variant, suffix, layer_keys=nb["head_mid_keys"],
+            nb, out_dir, variant, suffix, layer_keys=nb["head_mid_keys"], exclude_layer_keys=moving,
             output_part="head_mid")
         tex_out[f"nb_actor_{name}{suffix}_head_mid"] = (
             "@work/" + mid.relative_to(ROOT / "work").as_posix())
@@ -2463,11 +2464,68 @@ def build_special(idx: int, name: str, tscn_rel: str, vis_over: dict, default_an
     }
 
 
+def export_motion_layers(model_idx: int, nb: dict, out_dir: Path,
+                         tex_out: dict, variant, suffix: str,
+                         entries: list) -> set:
+    """Exporta los ojos animados de una variante; devuelve sus capas."""
+    from PIL import Image
+
+    name = nb["name"].lower()
+    if name in export_motion.WANTED_ONLY and not suffix.startswith("_wanted"):
+        return set()
+    scene = (GDRE / "Objects" / "Body_Parts" / nb["name"] /
+             f"{name}_head.tscn")
+    if not scene.is_file():
+        return set()
+    tracks = export_motion.scene_tracks(scene)
+    if not tracks:
+        return set()
+    model = VisModel(model_idx, nb["name"])
+    head = model.parts[1]
+    layers = [dict(layer) for layer in nb["layers"]]
+    for index, override in (variant["overrides"] if variant else []):
+        layers[index].update(override)
+    visible = {layer["key"] for layer in layers if layer["visible"]}
+
+    moving = set()
+    for number, (node, (length, times, values)) in enumerate(sorted(tracks.items())):
+        index = head.by_path.get(node)
+        key = (1, index)
+        if index is None or key not in visible:
+            continue
+        path = write_static_portrait(nb, out_dir, variant, suffix,
+                                     layer_keys={key},
+                                     output_part=f"eye{number:02d}")
+        with Image.open(path) as canvas:
+            box = canvas.getbbox()
+            if not box:
+                continue
+            canvas.crop(box).save(path)
+        parent = head.parent[index]
+        m = (model.world_matrix(model.init, 1, parent, {}) if parent >= 0
+             else (1.0, 0.0, 0.0, 1.0, 0.0, 0.0))
+        base = model.init[1][index]
+        dx, dy = [], []
+        for vx, vy in values:
+            ox, oy = vx - base.px, vy - base.py
+            dx.append((m[0] * ox + m[1] * oy) / CHAR_DIV)
+            dy.append((m[2] * ox + m[3] * oy) / CHAR_DIV)
+        tex = f"nb_actor_{name}{suffix}_eye{number:02d}"
+        tex_out[tex] = "@work/" + path.relative_to(ROOT / "work").as_posix()
+        entries.append({"head": f"nb_actor_{name}{suffix}_head", "tex": tex,
+                        "x": box[0], "y": box[1], "w": box[2] - box[0],
+                        "h": box[3] - box[1], "length": length,
+                        "t": times, "dx": dx, "dy": dy})
+        moving.add(key)
+    return moving
+
+
 def build_neigh_gfx(verbose: bool = True):
     """Exporta romfs/data/neigh_gfx.bin + work/campaign/neigh_tex.json."""
     _resolve_uid_map()
     tex_out: dict[str, str] = {}  # nombre -> ruta origen (relativa a gdre)
     neighbors = []
+    motion: list = []
     for idx, name in enumerate(NEIGHBOR_DIRS):
         nb = build_neighbor(idx, name, tex_out)
         neighbors.append(nb)
@@ -2479,7 +2537,10 @@ def build_neigh_gfx(verbose: bool = True):
         # El runtime necesita cuerpo, cabeza trasera/delantera y boca separadas
         # para respetar el orden de capas original (Mouth entre medias).
         export_body_layers(nb, portrait_dir, tex_out, base_variant, "")
-        export_head_layers(nb, portrait_dir, tex_out, base_variant, "")
+        export_head_layers(
+            nb, portrait_dir, tex_out, base_variant, "",
+            export_motion_layers(idx, nb, portrait_dir, tex_out,
+                                 base_variant, "", motion))
         export_mouth_tracks(nb, portrait_dir, tex_out, base_variant, "", 1, 0)
         export_mouth_foreground(nb, portrait_dir, tex_out, base_variant, "")
         # Mantener las jerarquias originales Body/Head separadas permite
@@ -2491,8 +2552,10 @@ def build_neigh_gfx(verbose: bool = True):
                 variant_suffix = f"{suffix}_{variant_index:02d}"
                 export_body_layers(nb, portrait_dir, tex_out, variant,
                                    variant_suffix)
-                export_head_layers(nb, portrait_dir, tex_out, variant,
-                                   variant_suffix)
+                export_head_layers(
+                    nb, portrait_dir, tex_out, variant, variant_suffix,
+                    export_motion_layers(idx, nb, portrait_dir, tex_out,
+                                         variant, variant_suffix, motion))
                 export_mouth_tracks(nb, portrait_dir, tex_out, variant,
                                     variant_suffix, 1, 0)
                 export_mouth_foreground(nb, portrait_dir, tex_out, variant,
@@ -2508,8 +2571,10 @@ def build_neigh_gfx(verbose: bool = True):
                 variant_suffix = f"_wanted_{poster:02d}_{variant_index:02d}"
                 export_body_layers(nb, portrait_dir, tex_out, variant,
                                    variant_suffix)
-                export_head_layers(nb, portrait_dir, tex_out, variant,
-                                   variant_suffix)
+                export_head_layers(
+                    nb, portrait_dir, tex_out, variant, variant_suffix,
+                    export_motion_layers(idx, nb, portrait_dir, tex_out,
+                                         variant, variant_suffix, motion))
                 export_mouth_tracks(nb, portrait_dir, tex_out, variant,
                                     variant_suffix, 1, 0)
                 export_mouth_foreground(nb, portrait_dir, tex_out, variant,
@@ -2557,6 +2622,8 @@ def build_neigh_gfx(verbose: bool = True):
                   f"anims={len(nb['anims']):2d} (especial)")
     size, ntex = write_neigh_gfx(neighbors, tex_out, OUT / "neigh_gfx.bin")
     write_mouth_track_header(neighbors)
+    export_motion.write_header(motion, ROOT / "include" / "motion_layers.h")
+    print(f"  capas de ojos animados: {len(motion)}")
     variant_size = write_doppel_variants(neighbors, OUT / "doppel_variants.bin")
     wanted_size = write_wanted_variants(neighbors, OUT / "wanted_variants.bin")
     WORK.mkdir(parents=True, exist_ok=True)

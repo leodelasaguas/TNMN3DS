@@ -18,8 +18,10 @@
  * de "proximamente" y creditos del port.
  */
 #include <sys/stat.h>
+#include <unistd.h>
 #include <ctype.h>
 
+#include "motion_layers.h"
 #include "tnmn.h"
 #include "gfx.h"
 #include "data.h"
@@ -70,6 +72,8 @@ typedef enum {
     POP_TUTORIAL,
     POP_ARCADE,
     POP_NIGHTMARE,
+    POP_WIPE_DATA,          /* Ajustes: borrar lo que crea el juego */
+    POP_NIGHTMARE_CALL,     /* llamada 6666 desde la campaña */
     POP_CUSTOM,
     POP_CARD,
     POP_CAMPAIGN,
@@ -109,6 +113,8 @@ enum {
     UI_CAMPAIGN_CONFIRM_NO,
     UI_CAMPAIGN_REPORT_CLOSE,
     UI_CAMPAIGN_NEWS_PAGE,
+    UI_RECORD_BACK,
+    UI_WIPE_DATA,
     UI_CAMPAIGN_SAVE_CONTINUE,
     UI_CAMPAIGN_SAVE_NEW,
     UI_CAMPAIGN_SAVE_CANCEL,
@@ -780,6 +786,10 @@ static void campaign_pause_open_menu(void);
 static void campaign_pause_update(const Input *in);
 static bool campaign_resume_saved(void);
 static void campaign_new_day(void);
+static void campaign_motion_release(void);
+static void record_album_open(void);
+static void game_data_wipe(void);
+static void record_album_draw_bottom(void);
 static void campaign_balloon_show(void);
 static void campaign_shield_move(float target_y);
 static void campaign_shield_reset(void);
@@ -1335,7 +1345,8 @@ static void menu_update(const Input *in) {
                     break;
                 case UI_RECORD:
                     audio_sfx("sfx_click");
-                    app.popup = POP_RECORD;
+                    record_album_open();
+            app.popup = POP_RECORD;
                     break;
                 case UI_SETTINGS:
                     audio_sfx("sfx_click");
@@ -1479,12 +1490,14 @@ static const char *popup_title(PopupId p) {
         case POP_RECORD:    return tr("Record_Button_Text");
         case POP_TUTORIAL:  return tr("Tutorial_Button_Text");
         case POP_ARCADE:    return tr("Arcade_Mode_Button");
-        case POP_NIGHTMARE: return tr("Nightmare_Mode_Button");
+        case POP_NIGHTMARE:
+        case POP_NIGHTMARE_CALL: return tr("Nightmare_Mode_Button");
         case POP_CUSTOM:    return tr("Custom_Mode_Button_Text");
         case POP_CARD:      return tr("Card_Mode_Button_Text");
         case POP_CAMPAIGN:
         case POP_LOCKED:    return tr("Campaign_Button_Text");
-        case POP_CAMPAIGN_RESET: return tr("Warning_Title_Text");
+        case POP_CAMPAIGN_RESET:
+        case POP_WIPE_DATA: return tr("Warning_Title_Text");
         default:            return "";
     }
 }
@@ -1496,6 +1509,12 @@ static const char *popup_body(PopupId p) {
                      "Game records will be available in Phase 3 of the port.");
         case POP_TUTORIAL: return tr("Tutorial_Text");
         case POP_LOCKED:   return tr("Unlock_Campaing_Text");
+        case POP_WIPE_DATA:
+            return L("¿Borrar partida, logros, carteles y ajustes? No se puede deshacer. El juego se cerrará.",
+                     "Delete your save, achievements, posters and settings? This cannot be undone. The game will close.");
+        case POP_NIGHTMARE_CALL:
+            return L("Modo Pesadilla: próximamente. Tu campaña continúa.",
+                     "Nightmare Mode: coming soon. Your campaign goes on.");
         case POP_ARCADE:
         case POP_NIGHTMARE:
         case POP_CUSTOM:
@@ -1510,6 +1529,10 @@ static const char *popup_body(PopupId p) {
 
 static void popup_draw_bottom(void) {
     if (app.popup == POP_NONE) return;
+    if (app.popup == POP_RECORD) {
+        record_album_draw_bottom();
+        return;
+    }
     draw_rect(0.0f, 0.0f, BOT_W, BOT_H, COL_DIM);
     draw_panel(14.0f, 14.0f, 292.0f, 210.0f);
 
@@ -1537,7 +1560,8 @@ static void popup_draw_bottom(void) {
         draw_button(campaign_select_cancel_rect(), "paper_small",
                     tr("Menu_Button_Text"), "small", 0.82f, 0.0f,
                     ui_down(UI_CAMPAIGN_SAVE_CANCEL), false);
-    } else if (app.popup == POP_CAMPAIGN_RESET) {
+    } else if (app.popup == POP_CAMPAIGN_RESET ||
+               app.popup == POP_WIPE_DATA) {
         draw_button(campaign_reset_yes_rect(), "paper_btn",
                     tr("Yes_Button_Text"), "body", 0.78f, 0.0f,
                     ui_down(UI_CAMPAIGN_CONFIRM_YES), false);
@@ -1557,7 +1581,27 @@ static Rect settings_lang_rect(void) { return rect_make(176.0f, 46.0f, 120.0f, 3
 static Rect settings_slider_rect(int idx) {
     return rect_make(176.0f, idx == 0 ? 100.0f : 142.0f, 120.0f, 14.0f);
 }
-static Rect settings_back_rect(void) { return rect_make(111.0f, 190.0f, 140.0f, 32.0f); }
+static Rect settings_back_rect(void) {
+    return rect_make(g_settings_return == SCR_MENU ? 30.0f : 111.0f,
+                     190.0f, 125.0f, 32.0f);
+}
+static Rect settings_wipe_rect(void) { return rect_make(168.0f, 190.0f, 125.0f, 32.0f); }
+
+/* Borra solo los archivos que escribe el juego. La carpeta se quita si queda
+ * vacia; cualquier otra cosa que haya puesto el usuario se respeta. */
+static void game_data_wipe(void) {
+    static const char *const files[] = {
+        SAVE_FILE, CAMPAIGN_SAVE_FILE, CAMPAIGN_POSTERS_FILE,
+        CAMPAIGN_PROFILE_FILE, CHESTER_ACHIEVEMENT_FILE,
+        SAVE_DIR "/tutorial.cfg", SAVE_DIR "/player.cfg",
+        SAVE_DIR "/certificado.bmp", SAVE_DIR "/boot.log"
+    };
+    for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++)
+        remove(files[i]);
+    rmdir(SAVE_DIR);
+    g_settings_dirty = false;   /* no recrear los ajustes al salir */
+    app.quit = true;
+}
 static Rect settings_test_music_rect(void) { return rect_make(13.0f, 160.0f, 94.0f, 26.0f); }
 static Rect settings_test_sfx_rect(void) { return rect_make(113.0f, 160.0f, 94.0f, 26.0f); }
 static Rect settings_test_tone_rect(void) { return rect_make(213.0f, 160.0f, 94.0f, 26.0f); }
@@ -1599,6 +1643,12 @@ static void settings_update(const Input *in) {
     if (ui_tap(in, UI_AUDIO_SFX, settings_test_sfx_rect())) audio_sfx("sfx_window");
     if (ui_tap(in, UI_AUDIO_TONE, settings_test_tone_rect())) audio_test_tone();
 
+    if (g_settings_return == SCR_MENU &&
+        ui_tap(in, UI_WIPE_DATA, settings_wipe_rect())) {
+        audio_sfx("sfx_click");
+        app.popup = POP_WIPE_DATA;
+        return;
+    }
     if (ui_tap(in, UI_BACK, settings_back_rect())) {
         audio_sfx("sfx_select");
         if (g_settings_dirty) settings_save();
@@ -1661,6 +1711,10 @@ static void settings_draw_bottom(void) {
 
     draw_button(settings_back_rect(), "paper_small", tr("Menu_Button_Text"),
                 "body", 0.85f, 0.0f, ui_down(UI_BACK), false);
+    if (g_settings_return == SCR_MENU)
+        draw_button(settings_wipe_rect(), "paper_small",
+                    L("Borrar datos", "Delete data"), "body", 0.75f, 0.0f,
+                    ui_down(UI_WIPE_DATA), false);
     if (audio_error()[0])
         text_draw(fs, audio_error(), 8.0f, 222.0f, COL_BAD, 0.75f);
 }
@@ -3965,14 +4019,13 @@ static void campaign_phone_update(const Input *in) {
     } else if (g_campaign_phone_state == CAMP_PHONE_NIGHTMARE_CHOICE) {
         if (in->touch_up && rect_has(campaign_phone_nightmare_yes_rect(),
                                      (float)in->tx, (float)in->ty)) {
-            /* The original opens Nightmare_Campaing.tscn here. That separate
-             * scene is not ported yet; report the existing mode-unavailable
-             * state instead of silently swallowing the player's selection. */
+            /* The original opens Nightmare_Campaing.tscn here. That mode is
+             * not ported yet: say it is coming and keep the campaign going. */
             g_campaign_phone_state = CAMP_PHONE_CLOSED;
             g_campaign_phone_nightmare_call = false;
             g_campaign_phone_line_count = 0;
             audio_phone_voice_stop();
-            app.popup = POP_NIGHTMARE;
+            app.popup = POP_NIGHTMARE_CALL;
         } else if (in->touch_up &&
                    rect_has(campaign_phone_nightmare_no_rect(),
                             (float)in->tx, (float)in->ty)) {
@@ -4387,6 +4440,69 @@ static const float campaign_henry_targets[5] = {
     1550.0f, 1050.0f, 1300.0f, 800.0f, 1800.0f
 };
 
+/* Nombre para el certificado. El original lo pide en el editor de personajes,
+ * que aún no está portado: aquí se pide con el teclado de la consola justo antes
+ * de entregar el premio y se recuerda en la SD. */
+#define PLAYER_NAME_FILE SAVE_DIR "/player.cfg"
+#define CERTIFICATE_FILE SAVE_DIR "/certificado.bmp"
+static int g_campaign_certificate_saved = 0;   /* 0 no, 1 guardado, -1 error */
+
+static void player_name_ask(void) {
+    FILE *fp = fopen(PLAYER_NAME_FILE, "r");
+    if (fp) {
+        if (fgets(g_player_name, sizeof(g_player_name), fp))
+            g_player_name[strcspn(g_player_name, "\r\n")] = '\0';
+        fclose(fp);
+    }
+    SwkbdState kb;
+    char name[sizeof(g_player_name)] = "";
+    swkbdInit(&kb, SWKBD_TYPE_WESTERN, 2, 16);
+    swkbdSetHintText(&kb, L("Tu nombre para el certificado",
+                            "Your name for the certificate"));
+    swkbdSetInitialText(&kb, g_player_name);
+    swkbdSetValidation(&kb, SWKBD_NOTEMPTY_NOTBLANK, 0, 0);
+    if (swkbdInputText(&kb, name, sizeof(name)) != SWKBD_BUTTON_CONFIRM) return;
+    snprintf(g_player_name, sizeof(g_player_name), "%s", name);
+    fp = fopen(PLAYER_NAME_FILE, "w");
+    if (fp) {
+        fprintf(fp, "%s\n", g_player_name);
+        fclose(fp);
+    }
+}
+
+/* Guarda la pantalla superior como BMP de 24 bits. El framebuffer de la 3DS
+ * está girado (columnas de abajo arriba) y ya usa el orden BGR del BMP. */
+static bool certificate_save(void) {
+    const u8 *fb = gfxGetFramebuffer(GFX_TOP, GFX_LEFT, NULL, NULL);
+    FILE *fp = fopen(CERTIFICATE_FILE, "wb");
+    if (!fb || !fp) {
+        if (fp) fclose(fp);
+        return false;
+    }
+    const u32 data = TOP_W * TOP_H * 3;
+    u8 header[54] = { 'B', 'M' };
+    const u32 fields[][2] = { {2, 54 + data}, {10, 54}, {14, 40},
+                              {18, TOP_W}, {22, TOP_H}, {34, data} };
+    for (size_t i = 0; i < sizeof(fields) / sizeof(fields[0]); i++)
+        memcpy(header + fields[i][0], &fields[i][1], 4);
+    header[26] = 1;
+    header[28] = 24;
+    bool ok = fwrite(header, 1, sizeof(header), fp) == sizeof(header);
+    u8 row[TOP_W * 3];
+    for (int j = 0; ok && j < TOP_H; j++) {
+        for (int x = 0; x < TOP_W; x++)
+            memcpy(row + x * 3, fb + (x * TOP_H + j) * 3, 3);
+        ok = fwrite(row, 1, sizeof(row), fp) == sizeof(row);
+    }
+    fclose(fp);
+    return ok;
+}
+
+static Rect campaign_certificate_save_rect(void) {
+    const Rect r = campaign_award_continue_rect();
+    return rect_make(r.x, r.y - r.h - 16.0f, r.w, r.h);
+}
+
 static void campaign_ending_update(const Input *in) {
     const u32 elapsed = campaign_frame() - g_campaign_ending_phase_frame;
     if (g_campaign_result == CAMP_END_EMPLOYEE) {
@@ -4412,6 +4528,8 @@ static void campaign_ending_update(const Input *in) {
                     g_campaign_dialog_count = 0;
                     audio_voice_talk(false);
                     audio_voice_stop();
+                    player_name_ask();
+                    g_campaign_certificate_saved = 0;
                     g_campaign_ending_phase = 2;
                     g_campaign_ending_phase_frame = campaign_frame();
                     audio_sfx("sfx_magic_dust");
@@ -4422,6 +4540,12 @@ static void campaign_ending_update(const Input *in) {
             campaign_achievement_unlock(17);
             g_campaign_ending_phase = 3;
             g_campaign_ending_phase_frame = campaign_frame();
+        } else if (g_campaign_ending_phase == 3 &&
+                   ((in->kDown & KEY_Y) ||
+                    (in->touch_up && rect_has(campaign_certificate_save_rect(),
+                        (float)in->tx, (float)in->ty)))) {
+            g_campaign_certificate_saved = certificate_save() ? 1 : -1;
+            audio_sfx("sfx_paper");
         } else if (g_campaign_ending_phase == 3 &&
                    ((in->kDown & KEY_A) ||
                     (in->touch_up && rect_has(campaign_award_continue_rect(),
@@ -5450,6 +5574,7 @@ static void campaign_actor_release_textures(void) {
     tex_release(g_campaign_actor_head_mid_tex);
     tex_release(g_campaign_actor_mouth_tex);
     tex_release(g_campaign_actor_mustache_tex);
+    campaign_motion_release();
     for (int i = 0; i < CAMPAIGN_MOUTH_MAX_TRACKS; i++) {
         tex_release(g_campaign_actor_mouth_track_tex[i]);
         g_campaign_actor_mouth_track_tex[i][0] = '\0';
@@ -5508,6 +5633,42 @@ static void campaign_actor_draw_nested_part(Tex *texture, float parent_scale,
     const float scale = canvas_scale * parent_scale * child_scale;
     draw_tex(texture, x, y, CAMPAIGN_CANVAS_W * scale,
              CAMPAIGN_CANVAS_H * scale);
+}
+
+/* Ojos y pupilas que se mueven (pistas Move del original): capas pequeñas
+ * sobre la cabeza, con interpolacion lineal entre claves. */
+#define MOTION_COUNT (sizeof(g_motion_layers) / sizeof(g_motion_layers[0]))
+
+static void campaign_motion_draw(const char *head, float scale,
+                                 float offset_x, float offset_y) {
+    const float seconds = (float)campaign_frame() / 60.0f;
+    for (size_t i = 0; i < MOTION_COUNT; i++) {
+        const MotionLayer *m = &g_motion_layers[i];
+        if (strcmp(m->head, head) != 0) continue;
+        const float time = fmodf(seconds, m->length);
+        /* Antes de la primera clave y tras la ultima se enlaza el ciclo. */
+        int b = 0;
+        while (b < m->keys && m->t[b] <= time) b++;
+        const int a = (b + m->keys - 1) % m->keys;
+        b %= m->keys;
+        float span = m->t[b] - m->t[a];
+        float gone = time - m->t[a];
+        if (span <= 0.0f) span += m->length;
+        if (gone < 0.0f) gone += m->length;
+        const float u = clampf(gone / span, 0.0f, 1.0f);
+        const float x = (float)m->x + campaign_lerp(m->dx[a], m->dx[b], u);
+        const float y = (float)m->y + campaign_lerp(m->dy[a], m->dy[b], u);
+        draw_tex(tex_get(m->tex),
+                 offset_x + CAMPAIGN_ANCHOR_X * (1.0f - scale) + x * scale,
+                 offset_y + CAMPAIGN_ANCHOR_Y * (1.0f - scale) + y * scale,
+                 (float)m->w * scale, (float)m->h * scale);
+    }
+}
+
+static void campaign_motion_release(void) {
+    for (size_t i = 0; i < MOTION_COUNT; i++)
+        if (strcmp(g_motion_layers[i].head, g_campaign_actor_head_tex) == 0)
+            tex_release(g_motion_layers[i].tex);
 }
 
 static float campaign_alf_mustache_scale(float seconds, bool talking) {
@@ -5761,6 +5922,8 @@ static void campaign_draw_henry_neighbor(int slot, float local_x,
     }
     campaign_actor_draw_part(tex_get(front_name), false, head_scale,
         offset_x, offset_y + head_y);
+    campaign_motion_draw(head_name, head_scale, offset_x,
+                         offset_y + head_y);
     if (has_body_front)
         campaign_actor_draw_part(tex_get(body_front_name), true, body_scale,
             offset_x, offset_y + body_y);
@@ -6200,6 +6363,8 @@ static void campaign_draw_animated_neighbor(const CampaignVisitor *visitor) {
     }
     campaign_actor_draw_part(tex_get(g_campaign_actor_head_front_tex),
                              false, head_scale, offset_x, head_y);
+    campaign_motion_draw(g_campaign_actor_head_tex, head_scale,
+                         offset_x, head_y);
     /* Capas de cuerpo con z_index positivo (p.ej. Robertsky Body z=1):
      * Godot las dibuja delante de toda la cabeza, con la animacion del cuerpo. */
     if (has_body_front)
@@ -6628,8 +6793,23 @@ static void campaign_draw_chester_ufo_top(void) {
         const float center_y = top_sy(725.0f);
         const float alien_w = top_sw(835.0f);
         const float alien_h = top_sh(921.0f);
-        draw_tex(tex_get("c_ufo_alien"), center_x - alien_w * 0.5f,
-                 center_y - alien_h * 0.5f, alien_w, alien_h);
+        /* Alien.tscn: camina (sube y baja) mientras entra y respira quieto.
+         * El sprite cuelga de Body, cuyo origen esta en y=525. */
+        float breathe = 1.0f, bob = 0.0f;
+        if (progress > 0.0f && progress < 1.0f) {
+            float body_y = 0.0f, head_y = 0.0f;
+            campaign_actor_walking_offsets((float)(elapsed - delays[i]) / 60.0f,
+                                           &body_y, &head_y);
+            bob = top_sh(body_y * 6.0f);
+        } else {
+            breathe = campaign_actor_scale(
+                (float)campaign_frame() / 60.0f, false, false);
+        }
+        const float pivot_y = top_sy(525.0f);
+        const float w = alien_w * breathe, h = alien_h * breathe;
+        const float cy = pivot_y + (center_y - pivot_y) * breathe + bob;
+        draw_tex(tex_get("c_ufo_alien"), center_x - w * 0.5f,
+                 cy - h * 0.5f, w, h);
     }
 }
 
@@ -6713,35 +6893,37 @@ static void campaign_draw_employee_background(void) {
 }
 
 static void campaign_draw_employee_certificate(float scale) {
-    const float w = top_sw(1198.0f * scale);
-    const float h = top_sh(1082.0f * scale);
-    const float cx = top_sx(962.0f), cy = top_sy(448.0f);
-    const float x = cx - w * 0.5f, y = cy - h * 0.5f;
+    /* 3DS: el certificado crece hasta llenar la pantalla superior; con el
+     * tamaño proporcional del original el texto no se podía leer. */
+    const float k = scale / 0.8f;
+    const float w = 360.0f * k, h = 250.0f * k;
+    const float x = 200.0f - w * 0.5f, y = 120.0f - h * 0.5f;
     draw_tex(tex_get("c_doc_frame_background"), x, y, w, h);
     draw_tex(tex_get("c_doc_frame_paper"), x, y, w, h);
     draw_tex(tex_get("c_doc_frame"), x, y, w, h);
 
-    const float logo_x = top_sx(962.0f + (77.0f - 354.59058f) * scale);
-    const float logo_y = top_sy(448.0f + (17.0f + 124.83591f) * scale);
-    draw_tex(tex_get("c_doc_ddd_logo"), logo_x, logo_y,
-        top_sw(520.0f * scale), top_sh(241.0f * scale));
-
-    /* The original inserts Record.player_name into '+'. This port still lacks
-     * that tutorial/name-entry save field, so keep its line blank rather than
-     * inventing a player name. */
+    /* The original inserts Record.player_name into '+'. */
     const char *source = campaign_named_text("employee.document");
-    char document[512];
-    size_t out = 0;
+    char document[512] = "";
     if (source) {
-        for (size_t i = 0; source[i] && out + 1 < sizeof(document); i++)
-            document[out++] = source[i] == '+' ? ' ' : source[i];
+        const char *mark = strchr(source, '+');
+        if (mark)
+            snprintf(document, sizeof(document), "%.*s%s%s",
+                     (int)(mark - source), source, g_player_name, mark + 1);
+        else
+            snprintf(document, sizeof(document), "%s", source);
     }
-    document[out] = '\0';
-    const float text_x = top_sx(962.0f + (77.0f - 404.1855f) * scale);
-    const float text_y = top_sy(448.0f + (17.0f - 461.5314f) * scale);
-    text_draw_wrap(font_get("body"), document, text_x, text_y,
-        top_sw(650.0f * scale), 0.0f, COL_TEXT, 1,
-        50.0f * scale * COVER_SCALE / 26.0f);
+    /* El papel está inclinado: texto y logo se cizallan con la misma
+     * pendiente. Solo con el marco ya abierto, sin escalar la letra. */
+    if (k >= 1.0f) {
+        C3D_Mtx view;
+        C2D_ViewSave(&view);
+        C2D_ViewShear(-0.32f, 0.0f);
+        text_draw_wrap(font_get("small"), document, 149.0f, 34.0f,
+                       176.0f, 2.0f, COL_TEXT, 1, 1.0f);
+        draw_tex(tex_get("c_doc_ddd_logo"), 192.0f, 165.0f, 90.0f, 42.0f);
+        C2D_ViewRestore(&view);
+    }
 }
 
 static void campaign_draw_employee_top(void) {
@@ -7484,6 +7666,11 @@ static void campaign_draw_employee_bottom(void) {
         const Rect button = campaign_award_continue_rect();
         campaign_draw_flat_button(button.x, button.y, button.w, button.h,
             tr("Continue_Button_Text"), 0.76f, 1.8f, 2.0f, 1.1f, 3.3f);
+        const Rect save = campaign_certificate_save_rect();
+        campaign_draw_flat_button(save.x, save.y, save.w, save.h,
+            g_campaign_certificate_saved > 0 ? L("Guardado", "Saved")
+            : g_campaign_certificate_saved < 0 ? L("No se pudo", "Failed")
+            : L("Guardar (Y)", "Save (Y)"), 0.76f, 1.8f, 2.0f, 1.1f, 3.3f);
     }
 }
 
@@ -7491,9 +7678,8 @@ static void campaign_draw_henry_bottom(void) {
     if (g_campaign_ending_phase <= 1) {
         draw_rect(0.0f, 0.0f, (float)BOT_W, (float)BOT_H, COL_BLACK);
         campaign_draw_ending_dialog_bottom();
-    } else if (g_campaign_ending_phase == 2) {
-        draw_tex(tex_get("c_off_next"), 144.0f, 188.0f, 32.0f, 32.0f);
-    } else if (g_campaign_ending_phase >= 5) {
+    } else {
+        /* Entran los vecinos: nada que pulsar en la pantalla tactil. */
         draw_rect(0.0f, 0.0f, (float)BOT_W, (float)BOT_H, COL_BLACK);
     }
 }
@@ -8172,6 +8358,111 @@ static bool tutorial_certificate_visible(void) {
 static bool tutorial_dialog_visible(void) { return tut.dialog; }
 static bool tutorial_phone_enabled(void) { return tut.en_phone; }
 
+/* ------------------------------------------------------------------ */
+/* REGISTRO: album de carteles de Se busca (Record.tscn)              */
+/* Arriba el cartel elegido; abajo los 32. Los no descubiertos se     */
+/* ocultan, igual que en el original.                                  */
+/* ------------------------------------------------------------------ */
+#define RECORD_POSTERS 32
+static int g_record_selected = 0;
+
+static void record_album_name(int i, char *out, size_t size) {
+    snprintf(out, size, "c_wanted_%02d", i + 1);
+}
+
+static void record_album_open(void) {
+    campaign_poster_archive_read();
+    g_record_selected = 0;
+    for (int i = RECORD_POSTERS - 1; i >= 0; i--)
+        if (g_campaign_poster_seen[i]) g_record_selected = i;
+}
+
+static void record_album_close(void) {
+    char name[24];
+    for (int i = 0; i < RECORD_POSTERS; i++) {
+        record_album_name(i, name, sizeof(name));
+        tex_release(name);
+    }
+    app.popup = POP_NONE;
+}
+
+static Rect record_album_cell(int i) {
+    return rect_make(9.0f + (float)(i % 8) * 38.0f,
+                     24.0f + (float)(i / 8) * 46.0f, 34.0f, 44.0f);
+}
+
+static Rect record_album_back_rect(void) {
+    return rect_make(110.0f, 211.0f, 100.0f, 25.0f);
+}
+
+static void record_album_update(const Input *in) {
+    int next = g_record_selected;
+    if (in->kDown & KEY_LEFT) next -= 1;
+    if (in->kDown & KEY_RIGHT) next += 1;
+    if (in->kDown & KEY_UP) next -= 8;
+    if (in->kDown & KEY_DOWN) next += 8;
+    for (int i = 0; in->touch_up && i < RECORD_POSTERS; i++)
+        if (rect_has(record_album_cell(i), (float)in->tx, (float)in->ty))
+            next = i;
+    next = (next + RECORD_POSTERS) % RECORD_POSTERS;
+    if (next != g_record_selected) {
+        g_record_selected = next;
+        audio_sfx("sfx_paper");
+    }
+    if (ui_tap(in, UI_RECORD_BACK, record_album_back_rect()) ||
+        (in->kDown & KEY_B)) {
+        audio_sfx("sfx_click");
+        record_album_close();
+    }
+}
+
+static void record_album_draw_top(void) {
+    draw_rect(0.0f, 0.0f, (float)TOP_W, (float)TOP_H,
+              C2D_Color32(84, 40, 56, 255));
+    if (g_campaign_poster_seen[g_record_selected]) {
+        char name[24];
+        record_album_name(g_record_selected, name, sizeof(name));
+        draw_tex(tex_get(name), 113.0f, 8.0f, 174.0f, 224.0f);
+        return;
+    }
+    draw_panel(113.0f, 8.0f, 174.0f, 224.0f);
+    text_draw_wrap(font_get("large"), "?", 113.0f, 70.0f, 174.0f, 0.0f,
+                   COL_TEXT, 1, 2.0f);
+    text_draw_wrap(font_get("small"),
+                   L("Cartel sin descubrir", "Poster not found yet"),
+                   123.0f, 160.0f, 154.0f, 2.0f, COL_TEXT, 1, 1.0f);
+}
+
+static void record_album_draw_bottom(void) {
+    draw_rect(0.0f, 0.0f, (float)BOT_W, (float)BOT_H,
+              C2D_Color32(84, 40, 56, 255));
+    int found = 0;
+    for (int i = 0; i < RECORD_POSTERS; i++) {
+        const Rect r = record_album_cell(i);
+        if (i == g_record_selected)
+            draw_rect(r.x - 2.0f, r.y - 2.0f, r.w + 4.0f, r.h + 4.0f,
+                      C2D_Color32(246, 214, 120, 255));
+        if (g_campaign_poster_seen[i]) {
+            char name[24];
+            record_album_name(i, name, sizeof(name));
+            draw_tex(tex_get(name), r.x, r.y, r.w, r.h);
+            found++;
+        } else {
+            draw_rect(r.x, r.y, r.w, r.h, C2D_Color32(45, 22, 32, 255));
+            text_draw_wrap(font_get("small"), "?", r.x, r.y + 14.0f, r.w,
+                           0.0f, C2D_Color32(200, 180, 170, 255), 1, 1.0f);
+        }
+    }
+    char count[48];
+    snprintf(count, sizeof(count), "%s %02d/%d",
+             L("Carteles", "Posters"), found, RECORD_POSTERS);
+    text_draw_wrap(font_get("small"), count, 0.0f, 5.0f, (float)BOT_W, 0.0f,
+                   C2D_Color32(240, 226, 210, 255), 1, 1.0f);
+    const Rect back = record_album_back_rect();
+    campaign_draw_flat_button(back.x, back.y, back.w, back.h,
+        L("Volver (B)", "Back (B)"), 0.62f, 1.5f, 2.0f, 1.0f, 1.0f);
+}
+
 static void app_update(const Input *in) {
     update_transition();
     if (app.trans_dir != 0) return;
@@ -8234,6 +8525,21 @@ static void app_update(const Input *in) {
                           campaign_reset_no_rect()) ||
                    (in->kDown & KEY_B)) {
             app.popup = POP_CAMPAIGN;
+            audio_sfx("sfx_click");
+        }
+        return;
+    }
+    if (app.popup == POP_RECORD) {
+        record_album_update(in);
+        return;
+    }
+    if (app.popup == POP_WIPE_DATA) {
+        if (ui_tap(in, UI_CAMPAIGN_CONFIRM_YES, campaign_reset_yes_rect())) {
+            game_data_wipe();
+        } else if (ui_tap(in, UI_CAMPAIGN_CONFIRM_NO,
+                          campaign_reset_no_rect()) ||
+                   (in->kDown & KEY_B)) {
+            app.popup = POP_NONE;
             audio_sfx("sfx_click");
         }
         return;
@@ -8345,6 +8651,7 @@ static void draw_top(void) {
     }
     if (app.screen == SCR_CAMPAIGN && g_campaign_achievement_trophy_active)
         campaign_draw_achievement_trophy(g_campaign_achievement_trophy_frame);
+    if (app.popup == POP_RECORD) record_album_draw_top();
     campaign_draw_pause_top();
     if (app.trans_alpha > 0.0f) {
         draw_rect(0.0f, 0.0f, TOP_W, TOP_H,
